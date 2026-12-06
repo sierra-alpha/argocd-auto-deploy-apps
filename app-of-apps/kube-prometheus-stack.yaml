@@ -17,6 +17,17 @@ spec:
     helm:
       valuesObject:
         grafana:
+          admin:
+            existingSecret: grafana-admin
+            userKey: username
+            passwordKey: password
+          persistence:
+            enabled: true
+            type: pvc
+            storageClassName: local-path
+            accessModes:
+            - ReadWriteOnce
+            size: 5Gi
           ingress:
             enabled: true
             ingressClassName: traefik
