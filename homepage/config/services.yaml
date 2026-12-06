@@ -32,6 +32,10 @@
         icon: grafana.png
         href: https://grafana.app.sierraalpha.co.nz
         description: Dashboards and metrics
+    - Iron Man AI:
+        icon: mdi-robot
+        href: https://grafana.app.sierraalpha.co.nz/d/iron-man-ai-observability/iron-man-ai-observability
+        description: Switchyard, llama.cpp & AI performance
     - tutei (NVR):
         icon: frigate.png
         href: https://tutei.sierraalpha.co.nz

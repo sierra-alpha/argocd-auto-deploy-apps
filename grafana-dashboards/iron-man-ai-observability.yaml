@@ -1,0 +1,269 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: iron-man-ai-tailnet
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: iron-man-ai
+    app.kubernetes.io/component: observability
+spec:
+  ports:
+    - name: switchyard
+      port: 443
+      protocol: TCP
+      targetPort: 443
+    - name: llama
+      port: 8443
+      protocol: TCP
+      targetPort: 8443
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: iron-man-ai-tailnet
+  namespace: monitoring
+subsets:
+  - addresses:
+      - ip: 100.124.127.72
+    ports:
+      - name: switchyard
+        port: 443
+        protocol: TCP
+      - name: llama
+        port: 8443
+        protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: iron-man-ai-tailnet
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: iron-man-ai
+    app.kubernetes.io/component: observability
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: iron-man-ai
+      app.kubernetes.io/component: observability
+  endpoints:
+    - port: switchyard
+      scheme: https
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      tlsConfig:
+        serverName: iron-man.tigon-city.ts.net
+    # llama.cpp exposes the same native metric names per loaded model. The
+    # query parameter selects each router alias without exposing inference.
+    - port: llama
+      scheme: https
+      path: /metrics
+      params:
+        model: [qwen3.5-2b]
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__param_model]
+          targetLabel: llama_model
+      tlsConfig:
+        serverName: iron-man.tigon-city.ts.net
+    - port: llama
+      scheme: https
+      path: /metrics
+      params:
+        model: [qwen3.5-4b]
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__param_model]
+          targetLabel: llama_model
+      tlsConfig:
+        serverName: iron-man.tigon-city.ts.net
+    - port: llama
+      scheme: https
+      path: /metrics
+      params:
+        model: [qwen3.5-35b-a3b]
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__param_model]
+          targetLabel: llama_model
+      tlsConfig:
+        serverName: iron-man.tigon-city.ts.net
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iron-man-ai-observability-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  iron-man-ai-observability.json: |
+    {
+      "uid": "iron-man-ai-observability",
+      "title": "Iron Man / AI observability",
+      "tags": ["iron-man", "ai", "switchyard", "llama.cpp"],
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "time": {"from": "now-6h", "to": "now"},
+      "templating": {
+        "list": [
+          {
+            "name": "model",
+            "label": "Model",
+            "type": "query",
+            "datasource": {"type": "prometheus", "uid": "prometheus"},
+            "query": "label_values(switchyard_requests_total, model)",
+            "includeAll": true,
+            "multi": true,
+            "allValue": ".*",
+            "current": {"text": "All", "value": ["$__all"]}
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1, "type": "stat", "title": "Switchyard request rate", "description": "Native Switchyard requests, excluding direct llama.cpp traffic.",
+          "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+          "targets": [{"refId": "A", "expr": "sum(rate(switchyard_requests_total{model=~\"$model\"}[5m]))", "legendFormat": "req/s"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "area", "textMode": "auto"},
+          "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 2, "color": {"mode": "palette-classic"}}, "overrides": []}
+        },
+        {
+          "id": 2, "type": "stat", "title": "Routing decisions in flight", "description": "Algorithms currently evaluating a request.",
+          "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+          "targets": [{"refId": "A", "expr": "sum(switchyard_algorithms_in_flight)", "legendFormat": "in flight"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "textMode": "auto"},
+          "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}, {"color": "red", "value": 4}]}}, "overrides": []}
+        },
+        {
+          "id": 3, "type": "stat", "title": "Routing overhead p95", "description": "Switchyard decision overhead only; model inference time is shown separately below.",
+          "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+          "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(switchyard_routing_overhead_ms_bucket[5m])))", "legendFormat": "p95"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "textMode": "auto"},
+          "fieldConfig": {"defaults": {"unit": "ms", "decimals": 2, "color": {"mode": "palette-classic"}}, "overrides": []}
+        },
+        {
+          "id": 4, "type": "stat", "title": "Switchyard errors", "description": "Cumulative native Switchyard error gauge. A missing series means the exporter is unavailable; it is not treated as zero.",
+          "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+          "targets": [{"refId": "A", "expr": "switchyard_total_errors", "legendFormat": "errors"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "textMode": "auto"},
+          "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}, {"color": "red", "value": 5}]}}, "overrides": []}
+        },
+        {
+          "id": 5, "type": "timeseries", "title": "Requests and selected models", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+          "targets": [
+            {"refId": "A", "expr": "sum by (model) (rate(switchyard_requests_total{model=~\"$model\"}[5m]))", "legendFormat": "requests · {{model}}"},
+            {"refId": "B", "expr": "sum by (selected_model) (rate(switchyard_decisions_total{selected_model=~\"$model\"}[5m]))", "legendFormat": "decisions · {{selected_model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 2, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 6, "type": "piechart", "title": "Model selection distribution (1h)", "description": "Distribution of routing decisions by selected model.", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+          "targets": [{"refId": "A", "expr": "sum by (selected_model) (increase(switchyard_decisions_total{selected_model=~\"$model\"}[1h]))", "legendFormat": "{{selected_model}}", "instant": true}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": true}, "pieType": "pie", "legend": {"displayMode": "table", "placement": "right", "values": ["value", "percent"]}},
+          "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}
+        },
+        {
+          "id": 7, "type": "bargauge", "title": "Routing decisions by source (1h)", "description": "capable_hold, dimensions, fall_open and override are the actual Switchyard 0.4.0 decision sources.", "gridPos": {"h": 8, "w": 8, "x": 0, "y": 12},
+          "targets": [{"refId": "A", "expr": "sum by (decision_source) (increase(switchyard_stage_router_routing_decisions_total[1h]))", "legendFormat": "{{decision_source}}", "instant": true}],
+          "options": {"displayMode": "gradient", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showUnfilled": true},
+          "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "palette-classic"}}, "overrides": []}
+        },
+        {
+          "id": 8, "type": "timeseries", "title": "Router confidence and probability", "description": "Native stage-router score histograms. Classifier score metrics are intentionally not substituted here.", "gridPos": {"h": 8, "w": 16, "x": 8, "y": 12},
+          "targets": [
+            {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(switchyard_stage_router_confidence_bucket[5m])))", "legendFormat": "confidence p50"},
+            {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(switchyard_stage_router_confidence_bucket[5m])))", "legendFormat": "confidence p95"},
+            {"refId": "C", "expr": "histogram_quantile(0.50, sum by (le) (rate(switchyard_stage_router_probability_bucket[5m])))", "legendFormat": "probability p50"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "decimals": 3, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 9, "type": "timeseries", "title": "Routing versus inference latency", "description": "Routing overhead is separate from upstream model-call and end-to-end latency.", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+          "targets": [
+            {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(switchyard_routing_overhead_ms_bucket[5m])))", "legendFormat": "routing overhead p95"},
+            {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(switchyard_model_call_latency_ms_bucket[5m])))", "legendFormat": "model call p95"},
+            {"refId": "C", "expr": "histogram_quantile(0.95, sum by (le) (rate(switchyard_total_latency_ms_bucket[5m])))", "legendFormat": "total p95"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "ms", "decimals": 0, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 10, "type": "timeseries", "title": "Tokens by model", "description": "Prompt, completion and cached token counters from Switchyard. No prompt or response contents are recorded.", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+          "targets": [
+            {"refId": "A", "expr": "sum by (model) (rate(switchyard_prompt_tokens_total{model=~\"$model\"}[5m]))", "legendFormat": "prompt · {{model}}"},
+            {"refId": "B", "expr": "sum by (model) (rate(switchyard_completion_tokens_total{model=~\"$model\"}[5m]))", "legendFormat": "output · {{model}}"},
+            {"refId": "C", "expr": "sum by (model) (rate(switchyard_cached_tokens_total{model=~\"$model\"}[5m]))", "legendFormat": "cached · {{model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 11, "type": "timeseries", "title": "Errors, retries and upstream outcomes", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 28},
+          "targets": [
+            {"refId": "A", "expr": "sum by (outcome) (rate(switchyard_client_responses_total[5m]))", "legendFormat": "client · {{outcome}}"},
+            {"refId": "B", "expr": "sum by (outcome, code) (rate(switchyard_upstream_attempts_total[5m]))", "legendFormat": "upstream · {{outcome}} {{code}}"},
+            {"refId": "C", "expr": "rate(switchyard_errors_total[5m])", "legendFormat": "model errors · {{model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 3, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 12, "type": "stat", "title": "Recovered retries", "description": "A recovered retry is not counted as a zero-error request; this is shown separately from errors.", "gridPos": {"h": 8, "w": 6, "x": 12, "y": 28},
+          "targets": [{"refId": "A", "expr": "increase(switchyard_router_retry_recovered_total[6h])", "legendFormat": "recovered"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "textMode": "auto"},
+          "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}, "overrides": []}
+        },
+        {
+          "id": 13, "type": "text", "title": "Classifier coverage", "gridPos": {"h": 8, "w": 6, "x": 18, "y": 28},
+          "options": {"mode": "markdown", "content": "### Not configured in this deployment\n\nSwitchyard 0.4.0 `/v1/stats` reports `classifier.total_requests = 0` and `/metrics` exposes no classifier series. This is intentionally shown as unavailable rather than zero-valued classifier activity.\n\nThe active native stage-router confidence/probability panels above remain valid."}
+        },
+        {
+          "id": 14, "type": "timeseries", "title": "llama.cpp prompt and generation throughput", "description": "Native llama.cpp metrics, one scrape target per installed model alias.", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 36},
+          "targets": [
+            {"refId": "A", "expr": "llamacpp:prompt_tokens_seconds", "legendFormat": "prompt tok/s · {{llama_model}}"},
+            {"refId": "B", "expr": "llamacpp:predicted_tokens_seconds", "legendFormat": "generation tok/s · {{llama_model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 15, "type": "timeseries", "title": "llama.cpp tokens and cache reuse", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 36},
+          "targets": [
+            {"refId": "A", "expr": "rate(llamacpp:prompt_tokens_total[5m])", "legendFormat": "prompt · {{llama_model}}"},
+            {"refId": "B", "expr": "rate(llamacpp:prompt_tokens_cached_total[5m])", "legendFormat": "cached prompt · {{llama_model}}"},
+            {"refId": "C", "expr": "rate(llamacpp:tokens_predicted_total[5m])", "legendFormat": "generated · {{llama_model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 16, "type": "timeseries", "title": "llama.cpp active and deferred requests", "description": "The installed native metrics expose active processing and deferred/queued request counts.", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 44},
+          "targets": [
+            {"refId": "A", "expr": "llamacpp:requests_processing", "legendFormat": "processing · {{llama_model}}"},
+            {"refId": "B", "expr": "llamacpp:requests_deferred", "legendFormat": "deferred · {{llama_model}}"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "min": 0, "color": {"mode": "palette-classic"}}, "overrides": []},
+          "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 17, "type": "text", "title": "Native model state and KV-cache coverage", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 44},
+          "options": {"mode": "markdown", "content": "### Current gap\n\nThe installed llama.cpp build exposes native Prometheus metrics for token timing, token totals, active/deferred requests and decode counts. It does **not** expose Prometheus series for loaded/unloaded model state, KV-cache utilisation, model load/eviction events or per-request latency.\n\nUse the native catalogue endpoint for current state:\n\n- `/v1/models` on the direct Tailscale listener (`:8443`)\n- Beszel for host/GPU/VRAM/temperature/power, with dynamic GPU discovery\n\nA future exporter can add these fields without changing this dashboard’s model labels."}
+        },
+        {
+          "id": 18, "type": "text", "title": "Iron Man hardware", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 52},
+          "options": {"mode": "markdown", "content": "### Covered by Beszel 0.18.7\n\nBeszel Agent is already installed and actively runs a dynamic `nvidia-smi` query. It covers additional GPUs without dashboard hardcoding, plus CPU utilisation/temperature, RAM, swap, disks and I/O.\n\n[Open Iron Man in Beszel](http://rampidv1-2--1.sierraalpha.co.nz:8090)"}
+        },
+        {
+          "id": 19, "type": "text", "title": "Future correlation hooks", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 52},
+          "options": {"mode": "markdown", "content": "### Reserved, not instrumented\n\nFuture AI Whisperer/OpenCode metrics should use stable labels for `job`, `model`, `execution_backend` (`local`/`codex`), `route`, and `outcome`. This dashboard already separates Switchyard routing decisions from llama.cpp execution metrics, so later panels can correlate job outcomes and allowance/capacity estimates without recording prompt or response contents."}
+        }
+      ]
+    }
