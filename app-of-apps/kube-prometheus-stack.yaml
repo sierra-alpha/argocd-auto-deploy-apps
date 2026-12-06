@@ -19,7 +19,7 @@ spec:
         grafana:
           admin:
             existingSecret: grafana-admin
-            userKey: username
+            userKey: user
             passwordKey: password
           persistence:
             enabled: true
