@@ -79,3 +79,17 @@ until approved.
 
 This audit proposes no live change, new credentials, merge, deployment or
 additional cluster privileges.
+
+## Imported v2 reconciliation
+
+This audit is the durable continuation of imported v2 job
+`continue-and-reconcile-existing-ai-whisperer-job-6151aef7ef9e4db69a90f471e500769a`
+for `homelab-network-monitoring-20261015`. The original control record and this
+audit remain preserved for review in target-repository PR #21; the provenance
+file records the control-job reference without replacing it.
+
+No new operator steering is approval to expand the scope. The reconciled result
+therefore remains audit-only. A future Ansible/Gatus probe change in
+`sierra-alpha/salt-setup` must be a separate reviewable, unmerged PR and needs
+an explicit human decision before implementation, validation against live
+ownership, or any deployment. Human acceptance remains required.
